@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f4e78">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="تقييم الجامعات">
+<title>نظام تقييم الجامعات</title>
+<style>
+:root{--bg:#f5f7fa;--card:#fff;--tx:#1b2430;--mu:#66707d;--pr:#1f4e78;--bd:#dde3ea;--ok:#2e7d32;--wa:#ed8f00;--er:#c62828}
+@media(prefers-color-scheme:dark){:root{--bg:#10161d;--card:#1a232d;--tx:#e8edf2;--mu:#98a3b0;--pr:#6aa9dc;--bd:#2c3846;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.6 Tahoma,Arial,sans-serif;padding:env(safe-area-inset-top,0) 12px calc(60px + env(safe-area-inset-bottom,0))}
+h1{font-size:18px;margin:14px 0 8px}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}
+.tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px}.tabs button{flex:0 0 auto}
+button,select,input,textarea{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:7px 10px}
+button{cursor:pointer}button.on,button.pr{background:var(--pr);color:#fff;border-color:var(--pr)}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px;margin-bottom:10px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}
+.row>input[type=text],.row>textarea,.row>input[type=email],.row>input[type=password]{flex:1;min-width:120px}
+.big{font-size:26px;font-weight:700;color:var(--pr)}.mu{color:var(--mu);font-size:13px}
+.tag{border-radius:20px;padding:2px 10px;font-size:12px;color:#fff;background:var(--mu)}
+.g-excellent,.s-done{background:var(--ok)}.g-very_good{background:#2f7fb8}.g-good{background:var(--wa)}.g-needs_improvement{background:var(--er)}
+.sc{overflow-x:auto}table{border-collapse:collapse;width:100%}td,th{padding:6px;border-bottom:1px solid var(--bd);text-align:right}
+.x{color:var(--er);border-color:var(--er)}
+#nb{background:var(--er);color:#fff;padding:6px 10px;border-radius:8px;margin:8px 0;display:none;font-size:13px}#nb.ok{background:var(--ok)}
+@media print{.tabs,#nb,button,select{display:none!important}}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script>
+const SB="https://boevxfoaanfmglxfiapo.supabase.co";
+const KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJvZXZ4Zm9hYW5mbWdseGZpYXBvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTcwMTU3OTcsImV4cCI6MjExMjU5MTc5N30.jH5TjzbXp0U8uLmK_ZPa1-wTDCqii03yQLozihCw-7A";
+const sb=supabase.createClient(SB,KEY);
+const DAYS=["السبت","الأحد","الاثنين","الثلاثاء","الأربعاء","الخميس"];
+const ST={pending:"لم يتم",done:"تم",na:"غير مطلوب"},CXL={simple:"بسيط",medium:"متوسط",complex:"معقد"},
+QL={excellent:"ممتاز من أول مرة",revise:"يحتاج تعديل",bad:"غير مطابق"},TL={ontime:"في الموعد",late:"تأخر",missed:"لم يُسلَّم"},
+TS={new:"جديد",in_progress:"قيد التنفيذ",done:"منجز",postponed:"مؤجل",cancelled:"ملغى"},
+GR={excellent:"ممتاز",very_good:"جيد جداً",good:"جيد",needs_improvement:"يحتاج تحسين"},
+R={admin:"مدير",evaluator:"مقيّم",uni_rep:"مسؤول جامعة",viewer:"إدارة عليا"},
+TB={rank:"الترتيب",daily:"التقارير",weekly:"المتطلبات",tasks:"التكاليف",month:"الشهري",admin:"الإدارة"};
+let ME=null,UN=[],WKS=[],SET={},SN={},WK=null,tab="rank",selU="",MO="",MR=[];
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const staff=()=>ME.role==="admin"||ME.role==="evaluator";
+const closed=()=>(WKS.find(w=>w.id===WK)||{}).status==="closed";
+const ro=()=>closed()&&ME.role!=="admin";
+const opt=(m,v,b)=>(b?`<option value="">${b}</option>`:"")+Object.entries(m).map(([k,n])=>`<option value="${k}"${k===v?" selected":""}>${esc(n)}</option>`).join("");
+const uopt=v=>UN.map(u=>`<option value="${u.id}"${u.id===v?" selected":""}>${esc(u.name)}</option>`).join("");
+const gr=n=>n>=SET.h_excellent?"ممتاز":n>=SET.h_vgood?"جيد جداً":n>=SET.h_good?"جيد":"يحتاج تحسين";
+function note(t,ok){const n=$("#nb");if(!n)return;n.textContent=t;n.className=ok?"ok":"";n.style.display="block";if(ok)setTimeout(()=>{n.style.display="none"},1500)}
+async function q(p){const r=await p;if(r.error){note("خطأ: "+r.error.message);throw r.error}return r.data}
+const tabsFor=()=>ME.role==="admin"?Object.keys(TB):ME.role==="evaluator"?["rank","daily","weekly","tasks","month"]:ME.role==="viewer"?["rank","month"]:["daily","tasks","rank"];
+
+function login(msg){$("#app").innerHTML=`<div class="card" style="margin-top:18vh"><h1>نظام تقييم الجامعات</h1>
+<div class="row"><input type="email" id="em" placeholder="البريد الإلكتروني" autocomplete="username"></div>
+<div class="row"><input type="password" id="pw" placeholder="كلمة المرور" autocomplete="current-password"></div>
+<button class="pr" id="li">دخول</button><div class="mu" id="lm" style="margin-top:8px">${esc(msg||"")}</div></div>`}
+async function reloadW(){WKS=await q(sb.from("weeks").select("*").order("number",{ascending:false}));if(!WKS.some(w=>w.id===WK))WK=(WKS[0]||{}).id}
+async function boot(){
+ try{
+  const{data:{session}}=await sb.auth.getSession();if(!session)return login();
+  ME=await q(sb.from("profiles").select("*").eq("id",session.user.id).single());
+  UN=await q(sb.from("universities").select("*").order("name"));
+  const s=await q(sb.from("settings").select("*"));SET={};SN={};s.forEach(x=>{SET[x.key]=+x.value;SN[x.key]=x.note||x.key});
+  await reloadW();shell();
+ }catch(e){login("تعذّر تحميل حسابك. سجّل الدخول مجددًا أو راجع المدير.")}}
+function shell(){
+ const T=tabsFor();if(!T.includes(tab))tab=T[0];
+ $("#app").innerHTML=`<div class="bar"><b>نظام تقييم الجامعات</b><span class="mu">${esc(ME.full_name||ME.email||"")} · ${R[ME.role]}</span><button id="lo" style="margin-inline-start:auto">خروج</button></div><div id="nb"></div>
+ <div class="bar"><label>الأسبوع <select id="wk">${WKS.map(w=>`<option value="${w.id}"${w.id===WK?" selected":""}>${w.number} (${w.start_date})${w.status==="closed"?" 🔒":""}</option>`).join("")}</select></label></div>
+ <div class="tabs">${T.map(k=>`<button class="${k===tab?"on":""}" data-tab="${k}">${TB[k]}</button>`).join("")}</div><div id="v"></div>`;
+ view()}
+async function view(){
+ if(ME.role==="uni_rep"&&!ME.university_id){$("#v").innerHTML=`<div class="card mu">حسابك بانتظار ربطه بجامعة. اطلب ذلك من المدير.</div>`;return}
+ if(!WK&&tab!=="admin"){$("#v").innerHTML=`<div class="card mu">لا توجد أسابيع بعد. يضيفها المدير من تبويب الإدارة.</div>`;return}
+ try{$("#v").innerHTML=await V[tab]()}catch(e){}}
+const none=m=>`<div class="card mu">${m}</div>`;
+const V={
+rank:async()=>{
+ const r=await q(sb.from("weekly_results").select("*").eq("week_id",WK).order("total",{ascending:false}));
+ if(!r.length)return none("لا نتائج لهذا الأسبوع. يجب تجهيز الأسبوع من تبويب الإدارة.");
+ return r.map(u=>`<div class="card"><div class="row"><b>${u.rank_in_week}. ${esc(u.name)}</b><span class="tag g-${u.grade}">${GR[u.grade]}</span><span class="big" style="margin-inline-start:auto">${u.total}</span></div>
+ <div class="mu">تقارير ${u.pts_daily}/${SET.w_daily} · متطلبات ${u.pts_req}/${SET.w_r1+SET.w_r2+SET.w_r3} · إنجاز ${u.pts_tasks}/${SET.w_a} · جودة ${u.pts_quality}/${SET.w_q} · موعد ${u.pts_timely}/${SET.w_t} · مبادرة ${u.pts_init}/${SET.w_i}</div>
+ ${u.missed_days>=SET.alert_week?`<div class="mu" style="color:var(--er)">⚠ ${u.missed_days} أيام بلا تقرير</div>`:""}</div>`).join("")},
+daily:async()=>{
+ let u=ME.university_id,h="";
+ if(staff()){if(!UN.some(x=>x.id===selU))selU=(UN[0]||{}).id;u=selU;h=`<div class="row"><select id="su">${uopt(u)}</select></div>`}
+ const r=await q(sb.from("daily_reports").select("*").eq("week_id",WK).eq("university_id",u).order("day_index"));
+ if(!r.length)return h+none("لا تقارير لهذا الأسبوع. يجهّز المدير الأسبوع من تبويب الإدارة.");
+ const d=ro()?" disabled":"";
+ return h+r.map(x=>`<div class="card"><div class="row"><b>${DAYS[x.day_index]}</b>
+ ${staff()&&!ro()?`<select data-t="daily_reports" data-id="${x.id}" data-f="status">${opt(ST,x.status)}</select>`:`<span class="tag s-${x.status}">${ST[x.status]}</span>`}</div>
+ <div class="row"><textarea rows="3"${d} data-t="daily_reports" data-id="${x.id}" data-f="body" placeholder="نص التقرير">${esc(x.body)}</textarea></div>
+ <div class="row"><input type="text"${d} data-t="daily_reports" data-id="${x.id}" data-f="obstacles" placeholder="المعوقات" value="${esc(x.obstacles)}"></div>
+ ${staff()?`<div class="row"><input type="text"${d} data-t="daily_reports" data-id="${x.id}" data-f="evaluator_note" placeholder="ملاحظة المقيّم" value="${esc(x.evaluator_note)}"></div>`:(x.evaluator_note?`<div class="mu">ملاحظة المقيّم: ${esc(x.evaluator_note)}</div>`:"")}</div>`).join("")},
+weekly:async()=>{
+ const r=await q(sb.from("weekly_requirements").select("*,universities(name)").eq("week_id",WK));
+ r.sort((a,b)=>a.universities.name.localeCompare(b.universities.name,"ar"));
+ if(!r.length)return none("جهّز الأسبوع من تبويب الإدارة أولًا.");
+ return`<div class="card sc"><table><tr><th>الجامعة</th><th>تقرير أسبوعي (${SET.w_r1})</th><th>محضر اجتماع (${SET.w_r2})</th><th>محضر علمي (${SET.w_r3})</th><th>مبادرة (${SET.w_i})</th></tr>`+
+ r.map(x=>`<tr><td>${esc(x.universities.name)}</td>`+["r1","r2","r3","initiative"].map(f=>`<td><input type="checkbox" data-t="weekly_requirements" data-id="${x.id}" data-f="${f}"${x[f]?" checked":""}${ro()?" disabled":""}></td>`).join("")+`</tr>`).join("")+`</table></div>`},
+tasks:async()=>{
+ const r=await q(sb.from("tasks").select("*,universities(name)").eq("week_id",WK).order("created_at"));
+ const e=staff()&&!ro(),d=e?"":" disabled";
+ const add=e?`<div class="card"><b>تكليف جديد</b>
+ <div class="row"><select id="nu">${uopt(selU)}</select><input type="text" id="ns" placeholder="الموضوع"></div>
+ <div class="row"><input type="text" id="nd" placeholder="القرار المتفق عليه"><input type="text" id="no" placeholder="مسؤولية التنفيذ"></div>
+ <div class="row"><select id="nc">${opt(CXL,"medium")}</select><input type="number" id="nx" min="1" max="6" placeholder="المدى (أيام)" style="width:110px"><input type="number" id="np" min="0" max="100" value="0" style="width:80px"><span class="mu">% إنجاز</span></div>
+ <button class="pr" id="add">إضافة</button> <button id="cy">نقل غير المنجز للأسبوع التالي</button></div>`:"";
+ return add+(r.length?r.map(x=>`<div class="card"><div class="row"><b>${esc(x.universities.name)}</b><span>${esc(x.subject)}</span>${e?`<button class="x" data-del="${x.id}" style="margin-inline-start:auto">حذف</button>`:""}</div>
+ ${x.decision||x.owner?`<div class="mu">${esc(x.decision)} ${x.owner?"· "+esc(x.owner):""}</div>`:""}
+ <div class="row"><select${d} data-t="tasks" data-id="${x.id}" data-f="status">${opt(TS,x.status)}</select>
+ <input type="number" min="0" max="100"${d} value="${x.progress}" data-t="tasks" data-id="${x.id}" data-f="progress" style="width:80px"><span class="mu">% · ${CXL[x.complexity]}</span></div>
+ <div class="row"><select${d} data-t="tasks" data-id="${x.id}" data-f="quality">${opt(QL,x.quality,"الجودة")}</select>
+ <select${d} data-t="tasks" data-id="${x.id}" data-f="timeliness">${opt(TL,x.timeliness,"الموعد")}</select></div></div>`).join(""):none("لا تكليفات في هذا الأسبوع."))},
+month:async()=>{
+ const all=await q(sb.from("monthly_results").select("*").order("month",{ascending:false}));
+ const ms=[...new Set(all.map(x=>x.month))];
+ if(!ms.length)return none("لا بيانات شهرية بعد.");
+ if(!ms.includes(MO))MO=ms[0];
+ MR=all.filter(x=>x.month===MO).sort((a,b)=>b.avg_total-a.avg_total);
+ return`<div class="row"><select id="mo">${ms.map(m=>`<option${m===MO?" selected":""}>${m}</option>`).join("")}</select><button id="ex">تصدير CSV</button></div>
+ <div class="card sc"><table><tr><th>#</th><th>الجامعة</th><th>أسابيع</th><th>المتوسط</th><th>التصنيف</th><th>أيام غياب</th></tr>`+
+ MR.map((x,i)=>`<tr><td>${i+1}</td><td>${esc(x.name)}</td><td>${x.weeks}</td><td>${x.avg_total}</td><td>${gr(x.avg_total)}</td><td>${x.missed_days}</td></tr>`).join("")+`</table></div>`},
+admin:async()=>{
+ const P=await q(sb.from("profiles").select("*").order("email"));
+ return`<div class="card"><b>الجامعات</b><div class="row"><input type="text" id="un" placeholder="اسم الجامعة"><button class="pr" id="ua">إضافة</button></div>`+
+ UN.map(u=>`<div class="row"><span style="flex:1">${esc(u.name)}</span><label><input type="checkbox" data-t="universities" data-id="${u.id}" data-f="active"${u.active?" checked":""}> فعّالة</label></div>`).join("")+`</div>
+ <div class="card"><b>الأسابيع</b> <span class="mu">(تُجهَّز تلقائيًا عند الإضافة)</span><div class="row"><input type="number" id="wn" placeholder="الرقم" style="width:80px"><input type="date" id="wd"><button class="pr" id="wa">إضافة</button></div>`+
+ WKS.map(w=>`<div class="row"><span style="flex:1">${w.number} · ${w.start_date} · ${w.status==="open"?"مفتوح":"مغلق"}</span><button data-open="${w.id}">تجهيز</button><button data-tog="${w.id}">${w.status==="open"?"إغلاق":"إعادة فتح"}</button></div>`).join("")+`</div>
+ <div class="card"><b>المستخدمون</b> <span class="mu">(الحسابات الجديدة تُنشأ من لوحة Supabase)</span>`+
+ P.map(p=>`<div class="card"><div class="mu">${esc(p.email||p.id)}</div><div class="row"><input type="text" placeholder="الاسم" value="${esc(p.full_name)}" data-t="profiles" data-id="${p.id}" data-f="full_name">
+ <select data-t="profiles" data-id="${p.id}" data-f="role">${opt(R,p.role)}</select>
+ <select data-t="profiles" data-id="${p.id}" data-f="university_id"><option value="">— بلا جامعة —</option>${uopt(p.university_id)}</select></div></div>`).join("")+`</div>
+ <div class="card"><b>الأوزان والحدود</b>`+Object.entries(SET).map(([k,v])=>`<div class="row"><span style="flex:1">${esc(SN[k])}</span><input type="number" step="0.5" value="${v}" data-t="settings" data-key="${k}" data-f="value" style="width:80px"></div>`).join("")+`</div>`}
+};
+document.addEventListener("click",async e=>{
+ const t=e.target,d=t.dataset;
+ try{
+  if(d.tab){tab=d.tab;shell()}
+  else if(t.id==="li"){const{error}=await sb.auth.signInWithPassword({email:$("#em").value.trim(),password:$("#pw").value});if(error)$("#lm").textContent="بيانات الدخول غير صحيحة";else boot()}
+  else if(t.id==="lo"){await sb.auth.signOut();ME=null;login()}
+  else if(t.id==="ua"){const n=$("#un").value.trim();if(n){await q(sb.from("universities").insert({name:n}));UN=await q(sb.from("universities").select("*").order("name"));view()}}
+  else if(t.id==="wa"){const n=+$("#wn").value,dt=$("#wd").value;
+   if(!n||!dt)return note("أدخل الرقم والتاريخ");
+   if(new Date(dt+"T00:00:00").getDay()!==6)return note("تاريخ البداية يجب أن يكون يوم سبت");
+   const w=await q(sb.from("weeks").insert({number:n,start_date:dt}).select().single());
+   await q(sb.rpc("open_week",{p_week:w.id}));WK=w.id;await reloadW();shell();note("أُضيف الأسبوع وجُهّز ✓",1)}
+  else if(d.open){await q(sb.rpc("open_week",{p_week:d.open}));note("تم التجهيز ✓",1)}
+  else if(d.tog){const w=WKS.find(x=>x.id===d.tog);await q(sb.from("weeks").update({status:w.status==="open"?"closed":"open"}).eq("id",d.tog));await reloadW();shell()}
+  else if(t.id==="add"){const s=$("#ns").value.trim();if(!s)return;
+   await q(sb.from("tasks").insert({week_id:WK,university_id:$("#nu").value,subject:s,decision:$("#nd").value,owner:$("#no").value,span_days:+$("#nx").value||null,complexity:$("#nc").value,progress:+$("#np").value||0}));view()}
+  else if(d.del){if(d.sure){await q(sb.from("tasks").delete().eq("id",d.del));view()}else{t.dataset.sure=1;t.textContent="تأكيد؟"}}
+  else if(t.id==="cy"){const nx=WKS[WKS.findIndex(w=>w.id===WK)-1];if(!nx)return note("لا يوجد أسبوع تالٍ");
+   await q(sb.rpc("carry_tasks",{p_from:WK,p_to:nx.id}));note("نُقلت التكليفات إلى الأسبوع "+nx.number,1)}
+  else if(t.id==="ex"){const c=[["الجامعة","أسابيع","المتوسط","التصنيف","أيام غياب"],...MR.map(x=>[x.name,x.weeks,x.avg_total,gr(x.avg_total),x.missed_days])].map(r=>r.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(",")).join("\n");
+   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["\ufeff"+c],{type:"text/csv"}));a.download=`monthly_${MO}.csv`;a.click()}
+ }catch(err){}});
+document.addEventListener("change",async e=>{
+ const t=e.target,d=t.dataset;
+ if(t.id==="wk"){WK=t.value;view();return}
+ if(t.id==="su"){selU=t.value;view();return}
+ if(t.id==="mo"){MO=t.value;view();return}
+ if(!d.t)return;
+ let v=t.type==="checkbox"?t.checked:t.value;
+ if(t.type==="number")v=v===""?null:Number(v);else if(v===""&&t.tagName==="SELECT")v=null;
+ try{
+  let qy=sb.from(d.t).update({[d.f]:v});qy=d.key?qy.eq("key",d.key):qy.eq("id",d.id);
+  const r=await q(qy.select());
+  if(!r.length){note("لا تملك صلاحية التعديل هنا");return}
+  note("حُفظ ✓",1);
+  if(d.t==="daily_reports"&&d.f==="body")view();
+  if(d.t==="universities")UN=await q(sb.from("universities").select("*").order("name"));
+  if(d.t==="settings")SET[d.key]=v;
+  if(d.t==="profiles"&&d.id===ME.id)ME={...ME,[d.f]:v};
+ }catch(err){}});
+boot();
+</script>
+</body>
+</html>
